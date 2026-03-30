@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { supabase } from '@/lib/supabase'
+import { getSupabase } from '@/lib/supabase'
 import { PLAYERS } from '@/lib/players'
 
 const ALL_DAYS = ['Friday', 'Saturday', 'Sunday', 'Monday']
@@ -41,7 +41,8 @@ export default function Home() {
 
   // Fetch active round + all related data
   const fetchData = useCallback(async () => {
-    const { data: rounds } = await supabase
+    const sb = getSupabase()
+    const { data: rounds } = await sb
       .from('rounds')
       .select('*')
       .eq('is_active', true)
@@ -52,9 +53,9 @@ export default function Home() {
       const r = rounds[0]
       setRound(r)
       const [a, o, v] = await Promise.all([
-        supabase.from('availability').select('*').eq('round_id', r.id),
-        supabase.from('course_options').select('*').eq('round_id', r.id).order('created_at', { ascending: true }),
-        supabase.from('votes').select('*').eq('round_id', r.id),
+        sb.from('availability').select('*').eq('round_id', r.id),
+        sb.from('course_options').select('*').eq('round_id', r.id).order('created_at', { ascending: true }),
+        sb.from('votes').select('*').eq('round_id', r.id),
       ])
       setAvailability(a.data || [])
       setOptions(o.data || [])
@@ -71,36 +72,39 @@ export default function Home() {
   // Initial fetch + realtime subscriptions
   useEffect(() => {
     fetchData()
-    const channel = supabase
+    const sb = getSupabase()
+    const channel = sb
       .channel('birdie-realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rounds' }, fetchData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'availability' }, fetchData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'course_options' }, fetchData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'votes' }, fetchData)
       .subscribe()
-    return () => { supabase.removeChannel(channel) }
+    return () => { sb.removeChannel(channel) }
   }, [fetchData])
 
   // --- Actions ---
 
   const toggleDay = async (day: string) => {
     if (!player || !round) return
+    const sb = getSupabase()
     const mine = availability.find(a => a.player === player)
     const days = mine?.available_days || []
     const updated = days.includes(day) ? days.filter(d => d !== day) : [...days, day]
 
     if (mine) {
-      await supabase.from('availability').update({ available_days: updated }).eq('id', mine.id)
+      await sb.from('availability').update({ available_days: updated }).eq('id', mine.id)
     } else {
-      await supabase.from('availability').insert({ round_id: round.id, player, available_days: updated })
+      await sb.from('availability').insert({ round_id: round.id, player, available_days: updated })
     }
     fetchData()
   }
 
   const createRound = async () => {
     if (!roundLabel.trim() || roundDays.length === 0) return
-    await supabase.from('rounds').update({ is_active: false }).eq('is_active', true)
-    await supabase.from('rounds').insert({ week_label: roundLabel.trim(), days: roundDays, is_active: true })
+    const sb = getSupabase()
+    await sb.from('rounds').update({ is_active: false }).eq('is_active', true)
+    await sb.from('rounds').insert({ week_label: roundLabel.trim(), days: roundDays, is_active: true })
     setShowNewRound(false)
     setRoundLabel('')
     setRoundDays([])
@@ -109,7 +113,7 @@ export default function Home() {
 
   const addCourse = async () => {
     if (!courseName.trim() || !round) return
-    await supabase.from('course_options').insert({
+    await getSupabase().from('course_options').insert({
       round_id: round.id,
       course_name: courseName.trim(),
       tee_time: teeTime.trim() || null,
@@ -125,20 +129,22 @@ export default function Home() {
 
   const vote = async (optionId: string) => {
     if (!player || !round) return
+    const sb = getSupabase()
     const mine = votes.find(v => v.player === player)
     if (mine?.option_id === optionId) {
-      await supabase.from('votes').delete().eq('id', mine.id)
+      await sb.from('votes').delete().eq('id', mine.id)
     } else if (mine) {
-      await supabase.from('votes').update({ option_id: optionId }).eq('id', mine.id)
+      await sb.from('votes').update({ option_id: optionId }).eq('id', mine.id)
     } else {
-      await supabase.from('votes').insert({ round_id: round.id, player, option_id: optionId })
+      await sb.from('votes').insert({ round_id: round.id, player, option_id: optionId })
     }
     fetchData()
   }
 
   const deleteCourse = async (optionId: string) => {
-    await supabase.from('votes').delete().eq('option_id', optionId)
-    await supabase.from('course_options').delete().eq('id', optionId)
+    const sb = getSupabase()
+    await sb.from('votes').delete().eq('option_id', optionId)
+    await sb.from('course_options').delete().eq('id', optionId)
     fetchData()
   }
 
